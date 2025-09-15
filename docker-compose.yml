@@ -1,0 +1,130 @@
+services:
+  # PostgreSQL база данных
+  postgres:
+    image: postgres:15-alpine
+    container_name: streamlit_postgres
+    environment:
+      POSTGRES_DB: streamlit_sessions
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres123
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database_schema.sql:/docker-entrypoint-initdb.d/01-schema.sql
+    ports:
+      - "5432:5432"
+    networks:
+      - streamlit_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # OpenLDAP сервер для тестирования
+  ldap:
+    image: osixia/openldap:1.5.0
+    container_name: streamlit_ldap
+    environment:
+      LDAP_ORGANISATION: "Streamlit Demo"
+      LDAP_DOMAIN: "demo.local"
+      LDAP_ADMIN_PASSWORD: "admin123"
+      LDAP_CONFIG_PASSWORD: "config123"
+      LDAP_TLS: "false"
+    volumes:
+      - ldap_data:/var/lib/ldap
+      - ldap_config:/etc/ldap/slapd.d
+    ports:
+      - "389:389"
+    networks:
+      - streamlit_network
+    healthcheck:
+      test: ["CMD", "ldapsearch", "-x", "-H", "ldap://localhost", "-b", "dc=demo,dc=local", "-D", "cn=admin,dc=demo,dc=local", "-w", "admin123"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # phpLDAPadmin для управления LDAP
+  phpldapadmin:
+    image: osixia/phpldapadmin:0.9.0
+    container_name: streamlit_phpldapadmin
+    environment:
+      PHPLDAPADMIN_LDAP_HOSTS: "ldap"
+      PHPLDAPADMIN_HTTPS: "false"
+    ports:
+      - "8080:80"
+    networks:
+      - streamlit_network
+    depends_on:
+      - ldap
+
+  # Streamlit приложение
+  streamlit:
+    build: .
+    container_name: streamlit_app
+    environment:
+      # Настройки базы данных
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: streamlit_sessions
+      DB_USER: postgres
+      DB_PASSWORD: postgres123
+      
+      # Настройки LDAP
+      LDAP_SERVER: ldap://ldap:389
+      LDAP_BASE_DN: dc=demo,dc=local
+      LDAP_USER_FILTER: uid
+      LDAP_USER_ATTR: uid
+      
+      # Настройки приложения
+      SESSION_TIMEOUT: 3600
+      LOG_LEVEL: INFO
+    ports:
+      - "8501:8501"
+    networks:
+      - streamlit_network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ldap:
+        condition: service_healthy
+    volumes:
+      - ./logs:/app/logs
+    restart: unless-stopped
+
+  # Инициализация тестовых пользователей LDAP
+  ldap-init:
+    image: osixia/openldap:1.5.0
+    container_name: streamlit_ldap_init
+    environment:
+      LDAP_ORGANISATION: "Streamlit Demo"
+      LDAP_DOMAIN: "demo.local"
+      LDAP_ADMIN_PASSWORD: "admin123"
+    volumes:
+      - ./ldap/init-users.ldif:/init-users.ldif
+    networks:
+      - streamlit_network
+    depends_on:
+      ldap:
+        condition: service_healthy
+    command: >
+      bash -c "
+        echo 'Ожидание готовности LDAP сервера...' &&
+        sleep 30 &&
+        echo 'Добавление тестовых пользователей...' &&
+        ldapadd -x -H ldap://ldap:389 -D 'cn=admin,dc=demo,dc=local' -w admin123 -f /init-users.ldif || echo 'Пользователи уже существуют' &&
+        echo 'Инициализация завершена!'
+      "
+
+volumes:
+  postgres_data:
+    driver: local
+  ldap_data:
+    driver: local
+  ldap_config:
+    driver: local
+
+networks:
+  streamlit_network:
+    driver: bridge

@@ -1,0 +1,53 @@
+# Только пользователи без OU
+# Тестовый пользователь 1
+dn: uid=testuser1,ou=users,dc=demo,dc=local
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+uid: testuser1
+cn: Test User One
+sn: One
+givenName: Test
+mail: testuser1@demo.local
+userPassword: password123
+
+# Тестовый пользователь 2
+dn: uid=testuser2,ou=users,dc=demo,dc=local
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+uid: testuser2
+cn: Test User Two
+sn: Two
+givenName: Test
+mail: testuser2@demo.local
+userPassword: password123
+
+# Тестовый пользователь 3
+dn: uid=admin,ou=users,dc=demo,dc=local
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+uid: admin
+cn: Administrator
+sn: Admin
+givenName: System
+mail: admin@demo.local
+userPassword: admin123
+
+# Тестовый пользователь 4
+dn: uid=manager,ou=users,dc=demo,dc=local
+objectClass: inetOrgPerson
+objectClass: organizationalPerson
+objectClass: person
+objectClass: top
+uid: manager
+cn: Manager User
+sn: Manager
+givenName: Project
+mail: manager@demo.local
+userPassword: manager123
+
