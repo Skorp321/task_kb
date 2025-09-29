@@ -58,6 +58,12 @@ class SessionMiddleware:
         
         if current_time - last_activity > self.session_timeout:
             logger.info(f"Сессия {session_id} истекла по таймауту")
+            # Логируем завершение сессии по таймауту
+            self.ldap_auth.session_manager.deactivate_session_with_logging(
+                session_id=session_id,
+                event_type='timeout',
+                details=f"Сессия истекла по таймауту ({self.session_timeout} секунд)"
+            )
             self.clear_session()
             return False
         
@@ -67,11 +73,22 @@ class SessionMiddleware:
         
         return True
     
-    def clear_session(self):
-        """Очистка сессии пользователя"""
+    def clear_session(self, event_type: str = 'manual_logout', details: str = None):
+        """
+        Очистка сессии пользователя
+        
+        Args:
+            event_type: Тип события ('manual_logout', 'timeout', 'concurrent_session')
+            details: Дополнительная информация о событии
+        """
         session_id = st.session_state.get('session_id')
         if session_id:
-            self.ldap_auth.logout_user(session_id)
+            # Логируем завершение сессии с указанным типом события
+            self.ldap_auth.session_manager.deactivate_session_with_logging(
+                session_id=session_id,
+                event_type=event_type,
+                details=details or f"Сессия завершена: {event_type}"
+            )
         
         # Очистка состояния Streamlit
         st.session_state.authenticated = False
@@ -120,7 +137,10 @@ class SessionMiddleware:
                 st.markdown(f"**Осталось времени:** {remaining_minutes} мин")
                 
                 if st.button("🚪 Выйти", key="logout_btn"):
-                    self.clear_session()
+                    self.clear_session(
+                        event_type='manual_logout',
+                        details="Пользователь нажал кнопку выхода"
+                    )
                     st.rerun()
     
     def handle_session_expiry(self):
@@ -157,7 +177,10 @@ class SessionMiddleware:
         other_sessions = [s for s in active_sessions if s['session_id'] != current_session_id]
         if other_sessions:
             logger.warning(f"Обнаружены одновременные сессии для пользователя {username}")
-            self.clear_session()
+            self.clear_session(
+                event_type='concurrent_session',
+                details=f"Обнаружена одновременная сессия. Количество других активных сессий: {len(other_sessions)}"
+            )
             return True
         
         return False

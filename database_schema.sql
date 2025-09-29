@@ -51,3 +51,47 @@ $$ LANGUAGE plpgsql;
 --     FOR EACH ROW
 --     EXECUTE FUNCTION update_last_activity();
 
+-- Таблица для логирования событий сессий
+CREATE TABLE IF NOT EXISTS session_logs (
+    id SERIAL PRIMARY KEY,
+    session_id VARCHAR(255) NOT NULL,
+    username VARCHAR(255) NOT NULL,
+    event_type VARCHAR(50) NOT NULL, -- 'login', 'logout', 'timeout', 'concurrent_session', 'manual_logout'
+    event_timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    ip_address INET,
+    user_agent TEXT,
+    details TEXT, -- Дополнительная информация о событии
+    session_duration INTEGER -- Длительность сессии в секундах
+);
+
+-- Индекс для быстрого поиска по session_id
+CREATE INDEX IF NOT EXISTS idx_session_logs_session_id ON session_logs(session_id);
+
+-- Индекс для поиска по типу события
+CREATE INDEX IF NOT EXISTS idx_session_logs_event_type ON session_logs(event_type);
+
+-- Индекс для поиска по времени события
+CREATE INDEX IF NOT EXISTS idx_session_logs_timestamp ON session_logs(event_timestamp);
+
+-- Функция для логирования событий сессий
+CREATE OR REPLACE FUNCTION log_session_event(
+    p_session_id VARCHAR(255),
+    p_username VARCHAR(255),
+    p_event_type VARCHAR(50),
+    p_ip_address INET DEFAULT NULL,
+    p_user_agent TEXT DEFAULT NULL,
+    p_details TEXT DEFAULT NULL,
+    p_session_duration INTEGER DEFAULT NULL
+)
+RETURNS VOID AS $$
+BEGIN
+    INSERT INTO session_logs (
+        session_id, username, event_type, ip_address, 
+        user_agent, details, session_duration
+    ) VALUES (
+        p_session_id, p_username, p_event_type, p_ip_address,
+        p_user_agent, p_details, p_session_duration
+    );
+END;
+$$ LANGUAGE plpgsql;
+

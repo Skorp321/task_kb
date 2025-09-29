@@ -119,6 +119,16 @@ class SessionManager:
                 # Очищаем кэш активных сессий
                 self.get_active_sessions_cache.clear()
                 
+                # Логируем событие входа
+                self.log_session_event(
+                    session_id=session_id,
+                    username=username,
+                    event_type='login',
+                    ip_address=ip_address,
+                    user_agent=user_agent,
+                    details=f"Создана новая сессия для пользователя {username}"
+                )
+                
                 logger.info(f"Создана новая сессия для пользователя {username}")
                 return session_id
                 
@@ -298,3 +308,133 @@ class SessionManager:
         """
         active_sessions = self.get_user_active_sessions(username)
         return len(active_sessions) > 1
+    
+    def log_session_event(self, session_id: str, username: str, event_type: str, 
+                         ip_address: str = None, user_agent: str = None, 
+                         details: str = None, session_duration: int = None) -> bool:
+        """
+        Логирование события сессии
+        
+        Args:
+            session_id: ID сессии
+            username: Имя пользователя
+            event_type: Тип события ('login', 'logout', 'timeout', 'concurrent_session', 'manual_logout')
+            ip_address: IP адрес пользователя
+            user_agent: User-Agent браузера
+            details: Дополнительная информация
+            session_duration: Длительность сессии в секундах
+            
+        Returns:
+            True при успешном логировании
+        """
+        if not self.connection:
+            self.connect()
+        
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT log_session_event(%s, %s, %s, %s, %s, %s, %s)",
+                    (session_id, username, event_type, ip_address, user_agent, details, session_duration)
+                )
+                logger.info(f"Записано событие сессии: {event_type} для пользователя {username}")
+                return True
+                
+        except Exception as e:
+            logger.error(f"Ошибка логирования события сессии {session_id}: {e}")
+            return False
+    
+    def get_session_duration(self, session_id: str) -> Optional[int]:
+        """
+        Получение длительности сессии в секундах
+        
+        Args:
+            session_id: ID сессии
+            
+        Returns:
+            Длительность сессии в секундах или None
+        """
+        if not self.connection:
+            self.connect()
+        
+        try:
+            with self.connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - created_at))::INTEGER as duration
+                    FROM user_sessions 
+                    WHERE session_id = %s
+                    """,
+                    (session_id,)
+                )
+                result = cursor.fetchone()
+                return result[0] if result else None
+                
+        except Exception as e:
+            logger.error(f"Ошибка получения длительности сессии {session_id}: {e}")
+            return None
+    
+    def deactivate_session_with_logging(self, session_id: str, event_type: str = 'logout', 
+                                      details: str = None) -> bool:
+        """
+        Деактивация сессии с логированием события
+        
+        Args:
+            session_id: ID сессии для деактивации
+            event_type: Тип события ('logout', 'timeout', 'concurrent_session', 'manual_logout')
+            details: Дополнительная информация
+            
+        Returns:
+            True если сессия была деактивирована, False если не найдена
+        """
+        if not self.connection:
+            self.connect()
+        
+        try:
+            with self.connection.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cursor:
+                # Получаем информацию о сессии перед деактивацией
+                cursor.execute(
+                    """
+                    SELECT username, ip_address, user_agent, created_at
+                    FROM user_sessions 
+                    WHERE session_id = %s AND is_active = TRUE
+                    """,
+                    (session_id,)
+                )
+                session_info = cursor.fetchone()
+                
+                if not session_info:
+                    logger.warning(f"Сессия {session_id} не найдена или уже неактивна")
+                    return False
+                
+                # Вычисляем длительность сессии
+                session_duration = self.get_session_duration(session_id)
+                
+                # Деактивируем сессию
+                cursor.execute(
+                    "UPDATE user_sessions SET is_active = FALSE WHERE session_id = %s",
+                    (session_id,)
+                )
+                
+                if cursor.rowcount > 0:
+                    # Логируем событие завершения сессии
+                    self.log_session_event(
+                        session_id=session_id,
+                        username=session_info['username'],
+                        event_type=event_type,
+                        ip_address=session_info['ip_address'],
+                        user_agent=session_info['user_agent'],
+                        details=details,
+                        session_duration=session_duration
+                    )
+                    
+                    # Очищаем кэш активных сессий
+                    self.get_active_sessions_cache.clear()
+                    
+                    logger.info(f"Сессия {session_id} деактивирована с событием {event_type}")
+                    return True
+                
+                return False
+                
+        except Exception as e:
+            logger.error(f"Ошибка деактивации сессии {session_id} с логированием: {e}")
+            return False
